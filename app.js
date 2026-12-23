@@ -219,7 +219,7 @@
   const vmHtml = v => ui.open !== v.id ? `<div class="vm" data-id="${v.id}"><button data-a="vopen"><span><b>${esc(v.name)}</b><span class="dim sm">${when(v.cr)}</span></span><span class="dim">${dur(v.dur)}</span></button></div>` :
     `<div class="vm" data-id="${v.id}"><div class="open"><input type="text" data-k="vname" data-id="${v.id}" value="${esc(v.name)}" aria-label="Name" enterkeyhint="done"><div class="wave" id="wave">${bars(v)}</div><div class="tm"><span id="vt">${dur(aid === v.id ? audio.currentTime : 0)}</span><span>${dur(v.dur)}</span></div><div class="ctl"><button data-a="vrate" aria-label="Speed" id="vr">${audio.playbackRate}×</button>${`<button data-a="vback" aria-label="Back 15 seconds">${ic('b15')}</button><button class="play" data-a="vplay" id="vp" aria-label="Play or pause">${ic(aid === v.id && !audio.paused ? 'pause' : 'play')}</button><button data-a="vfwd" aria-label="Forward 15 seconds">${ic('f15')}</button>`}<button data-a="vshare" aria-label="Share or save">${ic('share')}</button><button data-a="vdel" aria-label="Delete">${ic('trash')}</button></div></div></div>`;
   const voiceHtml = () => `<div class="voice"><div class="pane"><div class="head"><h1>Voice memos</h1><button class="txt" data-a="vimport">Import</button></div><div id="vms">${vmsHtml()}</div></div><div class="rec ${Voice.active() ? 'live' : ''}" id="rec">${recHtml()}</div></div>`;
-  const vmsHtml = () => vlist().map(vmHtml).join('') || '<div class="empty"><h2>No recordings yet</h2><p>Tap the red button to record. To bring in old ones from Voice Memos, share them to Files, then tap Import.</p></div>';
+  const vmsHtml = () => vlist().map(vmHtml).join('') || '<div class="empty"><h2>No recordings yet</h2><p>Tap the red button to record. To bring in old ones from Voice Memos, save them to Files, then tap Import.</p></div>';
   const recHtml = () => Voice.active() ? `<div class="lw" id="lw"></div><div class="t" id="rt">0:00</div><div class="rw"><button class="txt" data-a="rpause" style="color:var(--ink)" id="rp">${Voice.paused() ? 'Resume' : 'Pause'}</button><button class="big" data-a="record" aria-label="Stop and save"><i></i></button><span></span></div><p class="dim sm">Keep the app open and the screen on while recording.</p>` : '<button class="big" data-a="record" aria-label="Record"><i></i></button>';
   const drawRec = () => { const r = $('#rec'); if (r) { r.className = 'rec' + (Voice.active() ? ' live' : ''); r.innerHTML = recHtml(); } };
   const drawVms = () => { const r = $('#vms'); if (r) r.innerHTML = vmsHtml(); };
@@ -252,7 +252,7 @@
   function syncText() {
     const s = Sync.status(), t = Store.kv('lastSync');
     if (!Sync.connected()) return s.msg || 'Not connected. Everything is saved on this device only.';
-    return { busy: 'Syncing…', ok: 'Up to date' + (t ? `, ${fmt(t, { hour: 'numeric', minute: '2-digit' })}` : ''), offline: 'Offline. Changes will go up when you are back online.', signin: s.msg, error: 'Sync problem: ' + s.msg + ' It will try again.' }[s.state] || 'Connected';
+    return { busy: s.msg || 'Syncing…', ok: 'Up to date' + (t ? `, ${fmt(t, { hour: 'numeric', minute: '2-digit' })}` : ''), offline: 'Offline. Changes will go up when you are back online.', signin: s.msg, error: 'Sync problem: ' + s.msg + ' It will try again.' }[s.state] || 'Connected';
   }
   const storageHtml = () => Store.mode() === 'full' ? '' : `<section><h2>Storage problem</h2><p>${Store.mode() === 'text'
     ? 'This device keeps your text, but photos and recordings are lost when the app closes unless they have synced. Close the app fully and open it again.'
@@ -336,7 +336,16 @@ Folder: [Folder]
     vrate: () => { const r = [1, 1.25, 1.5, 2, .75], k = r[(r.indexOf(audio.playbackRate) + 1) % r.length]; audio.defaultPlaybackRate = audio.playbackRate = k; $('#vr').textContent = k + '×'; },
     vdel: () => { flushAll(); const v = Store.get(ui.open); audio.pause(); Store.put({ id: v.id, trash: Date.now() }); ui.open = ''; drawVms(); toast('Recording deleted', () => { Store.put({ id: v.id, trash: 0 }); drawVms(); }); },
     vshare: async () => { const v = Store.get(ui.open), b = await Sync.media(v.blob).catch(() => null); if (!b) return toast('The sound is not on this device yet.'); const name = v.name.replace(/[\\/:*?"<>|]/g, ' ') + '.' + v.blob.split('.').pop(), f = new File([b], name, { type: b.type }); if (navigator.canShare?.({ files: [f] }) && matchMedia('(pointer:coarse)').matches) navigator.share({ files: [f] }).catch(() => {}); else save(b, name); },
-    vimport: () => choose('audio/*,.m4a,.mp3,.wav', true, async fs => { for (const f of fs) try { ui.open = (await Voice.importFile(f)).id; } catch (e) { toast(e.message); } drawVms(); }),
+    vimport: () => choose('audio/*,.m4a,.mp3,.wav,.aac,.qta', true, async fs => {
+      let added = 0, had = 0, bad = '', full = false;
+      for (const [i, f] of fs.entries()) {
+        toast(`Bringing in ${i + 1} of ${fs.length}. Keep the app open.`);
+        try { (await Voice.importFile(f)) ? added++ : had++; } catch (e) { console.warn(e); if (e?.name === 'QuotaExceededError') { full = true; break; } bad ||= e.message; }
+        if (i % 5 === 4) drawVms();
+      }
+      drawVms();
+      toast([`${added} added.`, had && `${had} were already here.`, full && 'This device ran out of space for the app, so the rest were not added.', bad].filter(Boolean).join(' '));
+    }),
     conn: () => { const c = $('#cid'); if (c) { if (!/^[0-9a-f-]{36}$/i.test(c.value.trim())) return toast('That does not look like an app ID. It has 36 letters, digits and dashes.'); Sync.setClient(c.value); } Sync.connect(); },
     disc: () => { Sync.disconnect(); render(); }, sync: () => Sync.now(),
     nimport: () => choose('.txt,.md,.markdown,.html,.htm,text/plain,text/markdown,text/html', true, async fs => { const all = []; for (const f of fs) all.push(...parseNotesFile(f.name, await f.text())); report(importNotes(all)); }),

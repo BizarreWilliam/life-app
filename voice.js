@@ -75,17 +75,54 @@ const Voice = (() => {
   }
   const nextName = () => { const used = new Set(Store.all('voice').map(v => v.name)); let i = 1; while (used.has(i > 1 ? 'New Recording ' + i : 'New Recording')) i++; return i > 1 ? 'New Recording ' + i : 'New Recording'; };
 
-  async function importFile(file) {
-    let dur = 0, pk = [];
+  // Phone recordings carry their real recording time and length inside the file (the "mvhd" box of mp4/m4a).
+  async function mp4Info(file) {
     try {
-      const c = new (self.AudioContext || self.webkitAudioContext)(), a = await c.decodeAudioData(await file.arrayBuffer()), d = a.getChannelData(0), w = Math.floor(d.length / 140) || 1;
+      const view = async (a, n) => new DataView(await file.slice(a, a + n).arrayBuffer()), tag = (v, o) => String.fromCharCode(...[0, 1, 2, 3].map(i => v.getUint8(o + i)));
+      for (let at = 0, guard = 0; at + 8 <= file.size && guard < 200; guard++) {
+        const v = await view(at, 16); let size = v.getUint32(0), head = 8;
+        if (size === 1) { size = Number(v.getBigUint64(8)); head = 16; }
+        if (size === 0) size = file.size - at; if (size < head) return {};
+        if (tag(v, 4) !== 'moov') { at += size; continue; }
+        const m = await view(at + head, Math.min(size - head, 4096));
+        for (let o = 0; o + 8 <= m.byteLength;) {
+          const n = m.getUint32(o); if (n < 8) return {};
+          if (tag(m, o + 4) === 'mvhd') {
+            const b = o + 8, long = m.getUint8(b) === 1;
+            const made = long ? Number(m.getBigUint64(b + 4)) : m.getUint32(b + 4), scale = m.getUint32(b + (long ? 20 : 12)), len = long ? Number(m.getBigUint64(b + 24)) : m.getUint32(b + 16);
+            const t = (made - 2082844800) * 1000; // counted from 1904
+            return { made: t > Date.UTC(2007, 0) && t < Date.now() + 864e5 ? t : 0, dur: scale ? len / scale : 0 };
+          }
+          o += n;
+        }
+        return {};
+      }
+    } catch {}
+    return {};
+  }
+  const lengthOf = file => new Promise(ok => { const a = new Audio(), u = URL.createObjectURL(file), end = v => { clearTimeout(t); a.removeAttribute('src'); URL.revokeObjectURL(u); ok(v); }, t = setTimeout(() => end(0), 6000); a.preload = 'metadata'; a.onloadedmetadata = () => end(isFinite(a.duration) ? a.duration : 0); a.onerror = () => end(-1); a.src = u; });
+
+  // Returns the new memo, or null when this same file was brought in before.
+  let ictx = null;
+  async function importFile(file) {
+    if (file.size > 240e6) throw new Error(`${file.name} is over 240 MB, which is too big for the app.`);
+    const base = file.name.replace(/\.[^.]+$/, ''), e = (file.name.match(/\.(\w+)$/) || [, ''])[1].toLowerCase();
+    const type = /^audio\//.test(file.type) ? file.type : /m4a|mp4|aac|qta|mov/.test(e) ? 'audio/mp4' : e === 'mp3' ? 'audio/mpeg' : e === 'wav' ? 'audio/wav' : file.type;
+    const info = await mp4Info(file); let dur = info.dur || 0, peaks = [];
+    const same = d => Store.all('voice').find(v => v.src && v.src.size === file.size && Math.abs(v.dur - d) < .5);
+    if (dur && same(dur)) return null;
+    // Drawing the wave needs the whole sound unpacked in memory, about 40 times its size, so long recordings skip it.
+    if (file.size < 6e6) try {
+      ictx ||= new (self.AudioContext || self.webkitAudioContext)();
+      const a = await ictx.decodeAudioData(await file.arrayBuffer()), d = a.getChannelData(0), w = Math.floor(d.length / 140) || 1;
       dur = a.duration;
-      for (let i = 0; i < 140; i++) { let m = 0; for (let j = i * w; j < (i + 1) * w; j += 40) m = Math.max(m, Math.abs(d[j] || 0)); pk.push(+Math.min(1, m * 1.3).toFixed(2)); }
-      c.close();
-    } catch { throw new Error(`${file.name} is not a sound file this browser can read.`); }
-    const id = 'v-' + Store.uid(), name = `${id}.${ext(file.type || file.name)}`;
-    await Sync.addMedia(name, file);
-    return Store.put({ id, t: 'voice', name: file.name.replace(/\.[^.]+$/, ''), blob: name, dur, cr: file.lastModified || Date.now(), peaks: pk });
+      for (let i = 0; i < 140; i++) { let m = 0; for (let j = i * w; j < (i + 1) * w; j += 40) m = Math.max(m, Math.abs(d[j] || 0)); peaks.push(+Math.min(1, m * 1.3).toFixed(2)); }
+    } catch {}
+    if (!peaks.length) { const l = await lengthOf(new Blob([file], { type })); if (l < 0) throw new Error(`${file.name} is not a sound file this browser can read.`); dur ||= l; }
+    if (same(dur)) return null;
+    const id = 'v-' + Store.uid(), name = `${id}.${ext(type || e)}`;
+    await Sync.addMedia(name, new Blob([file], { type }));
+    return Store.put({ id, t: 'voice', name: base, blob: name, dur, cr: Math.min(info.made || Infinity, file.lastModified || Date.now()), peaks, src: { size: file.size } });
   }
   return { start, pause, resume, stop, assemble, importFile, active: () => !!mr, paused: () => mr?.state === 'paused' };
 })();

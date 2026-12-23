@@ -115,9 +115,13 @@ const Sync = (() => {
     }
 
     // Media goes up before the records that point to it.
-    for (const name of Store.kv('upq') || []) {
+    // One file that OneDrive refuses must not hold up everything else: it stays queued and is reported at the end.
+    let refused = null; const queue = Store.kv('upq') || [];
+    for (const [i, name] of queue.entries()) {
+      if (queue.length > 1) setState('busy', `Uploading ${i + 1} of ${queue.length} recordings and photos. Keep the app open.`);
       const b = await Store.getBlob(name);
-      if (b) await put('media', name, b.type || 'application/octet-stream', b);
+      try { if (b) await put('media', name, b.type || 'application/octet-stream', b); }
+      catch (e) { if (e.auth || e instanceof TypeError) throw e; refused = e; continue; }
       Store.set('upq', (Store.kv('upq') || []).filter(n => n !== name));
     }
     for (const name of Store.kv('delq') || []) {
@@ -133,6 +137,7 @@ const Sync = (() => {
       const s = { ...Store.kv('synced') }; recs.forEach(r => { s[r.id] = r.m; });
       Store.set('synced', s); Store.set('pushed', seq);
     }
+    if (refused) throw refused;
   }
   async function now() {
     if (!tokens() || !clientId()) return;
