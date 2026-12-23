@@ -1,5 +1,5 @@
 // Lets the app open with no internet. Bump V when files change.
-const V = 'life-2', FILES = ['./', 'index.html', 'app.css', 'config.js', 'store.js', 'merge.js', 'notes-import.js', 'sync.js', 'scenes.js', 'voice.js', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
+const V = 'life-3', FILES = ['./', 'index.html', 'app.css', 'config.js', 'store.js', 'merge.js', 'notes-import.js', 'sync.js', 'scenes.js', 'voice.js', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => clients.claim())));
 self.addEventListener('fetch', e => {
