@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The Life App</title>
+<meta name="claude:search" content="A personal day planner, calendar, to-do list, notes and voice memo app in one page. People plan their day hour by hour, colour days on a month calendar, write formatted notes in folders and record voice memos. Dark, with drawn night landscapes that change every day.">
+<!--csp--><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' https:; object-src 'none'; base-uri 'none'; form-action 'none'"><!--/csp-->
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0f10">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Life">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<nav id="nav" aria-label="Main"></nav>
+<main id="main"></main>
+<div id="toast" role="status" aria-live="polite"></div>
+<input type="file" id="pick" hidden>
+<script src="config.js"></script>
+<script src="store.js"></script>
+<script src="merge.js"></script>
+<script src="notes-import.js"></script>
+<script src="sync.js"></script>
+<script src="scenes.js"></script>
+<script src="voice.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
