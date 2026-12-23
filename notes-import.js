@@ -83,15 +83,25 @@ function parseWhen(s) {
   return y > 1980 && out.getMonth() === mo && out.getDate() === da ? out.getTime() : 0;
 }
 
+const BRACKETS = /^\[([\s\S]*)\]$/;
 // -> [{title, created, folder, body, html?}]
 function parseNotesFile(name, text) {
   text = text.replace(/^\uFEFF/, '');
   if (text.includes('@@@NOTE@@@')) {
-    return text.split(/^@@@NOTE@@@[ \t]*\r?\n?/m).slice(1).map(chunk => {
+    const notes = text.split(/^@@@NOTE@@@[ \t]*\r?\n?/m).slice(1).map(chunk => {
       const [head, ...rest] = chunk.split(/^@@@BODY@@@[ \t]*\r?\n?/m);
       const f = k => (head.match(new RegExp('^' + k + ':[ \\t]*(.*)$', 'mi')) || [, ''])[1].trim();
       return { title: f('Title'), created: f('Created'), modified: f('Modified'), folder: f('Folder'), body: rest.join('').trim() };
-    }).filter(n => n.title || n.body);
+    });
+    // Some Shortcuts keep the [ ] of the template around the values. Only removed when every note has them.
+    const wrapped = k => { const v = notes.filter(n => n[k]); return v.length > 0 && v.every(n => BRACKETS.test(n[k])); };
+    const heads = ['title', 'created', 'modified', 'folder'].filter(wrapped);
+    if (heads.length && wrapped('body')) heads.push('body');
+    for (const n of notes) {
+      for (const k of heads) n[k] = n[k].replace(BRACKETS, '$1').trim();
+      if (n.title === 'Name') n.title = ''; if (n.folder === 'Folder') n.folder = ''; // template words never filled in
+    }
+    return notes.filter(n => n.title || n.body);
   }
   const title = name.replace(/\.[^.]+$/, '');
   if (/\.html?$/i.test(name)) return [{ title, created: '', folder: '', body: '', html: text }];
@@ -153,11 +163,30 @@ function importNotes(parsed) {
   }
   return res;
 }
-// Notes imported before the app could read their date: the original text of the date was kept, so set it now.
-function repairDates() {
+// Tidies notes that came in before the app understood their file: dates it could not read
+// (their original text was kept) and template brackets around the date, folder and text.
+function unbracket(html) {
+  if (!/^(?:<[^>]+>)*\[/.test(html) || !/\](?:<[^>]+>)*$/.test(html)) return html;
+  html = html.replace(/\]((?:<[^>]+>)*)$/, '$1');
+  // A separate title line has its own pair of brackets, and the text after it opens another.
+  const two = html.match(/^(<div>)\[([^<]*)\](<\/div>(?:<[^>]+>)*)\[/);
+  return two ? two[1] + two[2] + two[3] + html.slice(two[0].length) : html.replace(/^((?:<[^>]+>)*)\[/, '$1');
+}
+function repairImports() {
   for (const n of Store.all('note')) {
-    const t = n.src && parseWhen(n.src.created);
-    if (t && Math.abs(n.cr - t) > 6e4 && hash(n.html) === n.src.h) Store.put({ id: n.id, cr: t, ed: t });
+    if (!n.src) continue;
+    const mine = hash(n.html) !== n.src.h, wrapped = BRACKETS.test(n.src.created), created = n.src.created.replace(BRACKETS, '$1').trim(), t = parseWhen(created);
+    const html = wrapped ? unbracket(n.html) : n.html, ch = {};
+    if (html !== n.html) ch.html = html;
+    if (t && Math.abs(n.cr - t) > 6e4) { ch.cr = t; if (!mine) ch.ed = t; }
+    if (wrapped || Object.keys(ch).length) Store.put({ id: n.id, ...ch, src: { ...n.src, created, h: mine ? n.src.h : hash(html) } });
+  }
+  for (const f of Store.all('fold')) {
+    if (!BRACKETS.test(f.name) || f.id !== 'f-' + hash(f.name.toLowerCase())) continue;
+    const name = f.name.replace(BRACKETS, '$1').trim(), plain = !name || /^(notes|all icloud|folder)$/i.test(name), twin = Store.all('fold').find(x => x.id !== f.id && x.name.toLowerCase() === name.toLowerCase());
+    if (!plain && !twin) { Store.put({ id: f.id, name }); continue; }
+    Store.all('note').filter(n => n.folder === f.id).forEach(n => Store.put({ id: n.id, folder: plain ? '' : twin.id }));
+    Store.del(f.id);
   }
 }
 if (typeof module !== 'undefined') module.exports = { mdToHtml, parseNotesFile, parseWhen, hash };
