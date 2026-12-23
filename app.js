@@ -38,7 +38,7 @@
   function toast(text, undo) {
     const t = $('#toast'); t.innerHTML = `<span>${esc(text)}</span>${undo ? '<button>Undo</button>' : ''}`; t.classList.add('on');
     if (undo) $('button', t).onclick = () => { t.classList.remove('on'); undo(); };
-    clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), undo ? 6000 : 3800);
+    clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), undo ? 6000 : Math.max(3800, text.length * 70));
   }
   function remove(id, label) { const o = { ...Store.get(id) }; drop(id); Store.del(id); toast(label, () => { Store.put(o); render(); }); }
 
@@ -260,10 +260,11 @@
   const moreHtml = () => `<div class="pane more"><div class="head"><h1>More</h1></div>
     ${storageHtml()}
     <section><h2>OneDrive</h2><p id="sy">${esc(PREVIEW ? 'The preview page cannot reach OneDrive. The real app connects here.' : syncText())}</p>${PREVIEW ? '' : `${Sync.clientId() ? '' : `<p>One-time setup: paste the app ID from your Microsoft app registration.</p><input class="fld" id="cid" placeholder="Application (client) ID" aria-label="Application ID" autocomplete="off">`}<div class="acts">${Sync.connected() && Sync.status().state !== 'signin' ? '<button class="btn hot" data-a="sync">Sync now</button><button class="btn" data-a="disc">Disconnect</button>' : `<button class="btn hot" data-a="conn">${Sync.connected() ? 'Reconnect' : 'Connect OneDrive'}</button>`}</div>`}</section>
-    <section><h2>Bring in iPhone notes</h2><p>Pick the file your Shortcut made, or any .txt, .md or .html notes. Running it again only adds what is new or changed, and never overwrites a note you edited here.</p><div class="acts"><button class="btn hot" data-a="nimport">Choose files</button></div>
-      <details><summary>Set up the one-tap Shortcut on your iPhone</summary><ol><li>Open <b>Shortcuts</b>, tap <b>+</b>, and add <b>Find Notes</b> with no filter, so it finds all of them.</li><li>Add <b>Repeat with Each</b>.</li><li>Inside the repeat, add <b>Text</b> with the lines below. Replace each [ ] by tapping <b>Repeat Item</b> and choosing that detail. For [Note], use Repeat Item itself.<pre>@@@NOTE@@@
+    <section><h2>Bring in iPhone notes</h2><p>Pick the file your Shortcut made, or any .txt, .md or .html notes. Running it again only adds what is new or changed, and never overwrites a note you edited here.</p>${Store.kv('lastImport') ? `<p>Last import: ${esc(Store.kv('lastImport'))}</p>` : ''}<div class="acts"><button class="btn hot" data-a="nimport">Choose files</button></div>
+      <details><summary>Set up the one-tap Shortcut on your iPhone</summary><ol><li>Open <b>Shortcuts</b>, tap <b>+</b>, and add <b>Find Notes</b> with no filter, so it finds all of them.</li><li>Add <b>Repeat with Each</b>.</li><li>Inside the repeat, add <b>Text</b> with the lines below. Replace each [ ] by tapping <b>Repeat Item</b> and choosing that detail. Do not use Current Date. For [Note], use Repeat Item itself.<pre>@@@NOTE@@@
 Title: [Name]
 Created: [Creation Date]
+Modified: [Last Modified Date]
 Folder: [Folder]
 @@@BODY@@@
 [Note]</pre></li><li>After the repeat, add <b>Combine Text</b> on Repeat Results, separated by New Lines.</li><li>Add <b>Save File</b>, turn off "Ask Where to Save", name it <b>iphone-notes.txt</b>, and turn on "Overwrite If File Exists". If the OneDrive folder Apps, The Life App, import can be chosen there, new notes come in by themselves at the next sync. Otherwise save it to Files and use the button above.</li></ol><p>This carries the text of notes, including shared ones that show up in your Notes app. Photos, drawings and locked notes do not come through this way.</p></details></section>
@@ -271,7 +272,11 @@ Folder: [Folder]
     <section><h2>Backup</h2><p>A single file with your plans, to-dos and notes text. Recordings and photos are not in it.</p><div class="acts"><button class="btn" data-a="backup">${PREVIEW ? 'Copy backup' : 'Save backup'}</button><button class="btn" data-a="restore">Restore</button></div></section>
     ${PREVIEW ? '' : '<section><h2>Put it on your iPhone</h2><p>In Safari, tap Share, then <b>Add to Home Screen</b>. Open it from that icon, and connect OneDrive there.</p></section>'}</div>`;
   function choose(accept, multi, f) { const p = $('#pick'); p.accept = accept; p.multiple = multi; p.value = ''; p.onchange = () => f([...p.files]); p.click(); }
-  const report = r => toast(r.added || r.updated || r.kept ? `${r.added} new, ${r.updated} updated${r.kept ? `, ${r.kept} kept as a second version` : ''}` : r.same ? 'Nothing new to bring in.' : 'No notes found in that file.');
+  const report = r => {
+    const what = r.added || r.updated || r.kept || r.dated ? [`${r.added} new`, `${r.updated} updated`, r.dated && `${r.dated} dates fixed`, r.kept && `${r.kept} kept as a second version`].filter(Boolean).join(', ') + '.' : r.same ? 'Nothing new to bring in.' : 'No notes found in that file.';
+    const why = !r.badDate || !(r.added || r.same || r.updated) ? '' : r.badDate === 'now' ? ' The dates are all the time the Shortcut ran, so Created is using the wrong date. See the last import on the More tab.' : r.badDate === 'none' ? ' Some notes had no date.' : ` Could not read this date: "${r.badDate.slice(0, 60)}".`;
+    Store.set('lastImport', what + why); toast(what + why);
+  };
 
   // ---------- render and route
   function route() {
@@ -427,6 +432,7 @@ Folder: [Folder]
     const old = Date.now() - 30 * 864e5;
     Store.all('note').filter(n => n.trash && n.trash < old).forEach(purgeNote); Store.all('voice').filter(v => v.trash && v.trash < old).forEach(purgeVoice);
     if (PREVIEW && !Store.kv('seq')) samples();
+    repairDates();
     Store.on(e => {
       if (e.error) toast(e.error); if (e.storage && ui.route === 'more') safeRender(); if (e.imported) report(e.imported); if (e.remote) safeRender();
       if (e.sync && ui.route === 'more') { const s = $('#sy'); if (s && !PREVIEW) s.textContent = syncText(); if (Sync.status().state === 'signin') safeRender(); }
