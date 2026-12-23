@@ -225,6 +225,7 @@
   const drawVms = () => { const r = $('#vms'); if (r) r.innerHTML = vmsHtml(); };
   async function record() {
     if (Voice.active()) return Voice.stop();
+    if (!PREVIEW && Store.mode() !== 'full' && !Sync.connected()) return toast('This device cannot keep recordings right now. Open More to see why.');
     if (PREVIEW) return toast('Recording works in the real app. This preview page is not allowed to use the microphone.');
     audio.pause();
     try {
@@ -253,7 +254,11 @@
     if (!Sync.connected()) return s.msg || 'Not connected. Everything is saved on this device only.';
     return { busy: 'Syncing…', ok: 'Up to date' + (t ? `, ${fmt(t, { hour: 'numeric', minute: '2-digit' })}` : ''), offline: 'Offline. Changes will go up when you are back online.', signin: s.msg, error: 'Sync problem: ' + s.msg + ' It will try again.' }[s.state] || 'Connected';
   }
+  const storageHtml = () => Store.mode() === 'full' ? '' : `<section><h2>Storage problem</h2><p>${Store.mode() === 'text'
+    ? 'This device keeps your text, but photos and recordings are lost when the app closes unless they have synced. Close the app fully and open it again.'
+    : 'This device is blocking the app from saving anything. On iPhone, open Settings, Apps, Safari, Advanced, and turn off <b>Block All Cookies</b>. Private tabs block it too. Then close the app fully and open it again.'}</p><p class="sm">Details: ${esc(Store.why() || 'small storage is blocked')}</p></section>`;
   const moreHtml = () => `<div class="pane more"><div class="head"><h1>More</h1></div>
+    ${storageHtml()}
     <section><h2>OneDrive</h2><p id="sy">${esc(PREVIEW ? 'The preview page cannot reach OneDrive. The real app connects here.' : syncText())}</p>${PREVIEW ? '' : `${Sync.clientId() ? '' : `<p>One-time setup: paste the app ID from your Microsoft app registration.</p><input class="fld" id="cid" placeholder="Application (client) ID" aria-label="Application ID" autocomplete="off">`}<div class="acts">${Sync.connected() && Sync.status().state !== 'signin' ? '<button class="btn hot" data-a="sync">Sync now</button><button class="btn" data-a="disc">Disconnect</button>' : `<button class="btn hot" data-a="conn">${Sync.connected() ? 'Reconnect' : 'Connect OneDrive'}</button>`}</div>`}</section>
     <section><h2>Bring in iPhone notes</h2><p>Pick the file your Shortcut made, or any .txt, .md or .html notes. Running it again only adds what is new or changed, and never overwrites a note you edited here.</p><div class="acts"><button class="btn hot" data-a="nimport">Choose files</button></div>
       <details><summary>Set up the one-tap Shortcut on your iPhone</summary><ol><li>Open <b>Shortcuts</b>, tap <b>+</b>, and add <b>Find Notes</b> with no filter, so it finds all of them.</li><li>Add <b>Repeat with Each</b>.</li><li>Inside the repeat, add <b>Text</b> with the lines below. Replace each [ ] by tapping <b>Repeat Item</b> and choosing that detail. For [Note], use Repeat Item itself.<pre>@@@NOTE@@@
@@ -423,14 +428,14 @@ Folder: [Folder]
     Store.all('note').filter(n => n.trash && n.trash < old).forEach(purgeNote); Store.all('voice').filter(v => v.trash && v.trash < old).forEach(purgeVoice);
     if (PREVIEW && !Store.kv('seq')) samples();
     Store.on(e => {
-      if (e.error) toast(e.error); if (e.imported) report(e.imported); if (e.remote) safeRender();
+      if (e.error) toast(e.error); if (e.storage && ui.route === 'more') safeRender(); if (e.imported) report(e.imported); if (e.remote) safeRender();
       if (e.sync && ui.route === 'more') { const s = $('#sy'); if (s && !PREVIEW) s.textContent = syncText(); if (Sync.status().state === 'signin') safeRender(); }
       if (e.sync && Sync.status().state === 'signin' && ui.route !== 'more') toast('OneDrive needs a quick reconnect. Open More.');
     });
     if (!PREVIEW) await Sync.start();
     route();
     if (Store.kv('rec')) { const r = await Voice.assemble(); if (r) { toast('An interrupted recording was rescued. It is in Voice.'); safeRender(); } }
-    if (!Store.persistent()) toast('This browser is not letting the app save. Changes will be lost when you close it.');
+    if (Store.mode() !== 'full') toast('Storage problem on this device. Open More to see what to do.');
     if (!PREVIEW && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   })();
 }

@@ -17,6 +17,7 @@ const Sync = (() => {
 
   async function connect(quiet) {
     if (!clientId()) return setState('off', 'OneDrive needs its one-time setup first.');
+    if (Store.mode() === 'none') return setState('off', 'This device is blocking storage, so it cannot stay signed in. See the storage note above.');
     const ver = b64(crypto.getRandomValues(new Uint8Array(48))), st = b64(crypto.getRandomValues(new Uint8Array(12)));
     ls.set('life.pkce', JSON.stringify({ ver, st, hash: quiet === true ? location.hash : '#more', quiet: quiet === true }));
     const ch = b64(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(ver))));
