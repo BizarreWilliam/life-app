@@ -337,14 +337,18 @@ Folder: [Folder]
     vdel: () => { flushAll(); const v = Store.get(ui.open); audio.pause(); Store.put({ id: v.id, trash: Date.now() }); ui.open = ''; drawVms(); toast('Recording deleted', () => { Store.put({ id: v.id, trash: 0 }); drawVms(); }); },
     vshare: async () => { const v = Store.get(ui.open), b = await Sync.media(v.blob).catch(() => null); if (!b) return toast('The sound is not on this device yet.'); const name = v.name.replace(/[\\/:*?"<>|]/g, ' ') + '.' + v.blob.split('.').pop(), f = new File([b], name, { type: b.type }); if (navigator.canShare?.({ files: [f] }) && matchMedia('(pointer:coarse)').matches) navigator.share({ files: [f] }).catch(() => {}); else save(b, name); },
     vimport: () => choose('audio/*,.m4a,.mp3,.wav,.aac,.qta', true, async fs => {
-      let added = 0, had = 0, bad = '', full = false;
+      flushAll(); const n = { new: 0, back: 0, had: 0 }; let last = null, bad = '', full = false;
       for (const [i, f] of fs.entries()) {
         toast(`Bringing in ${i + 1} of ${fs.length}. Keep the app open.`);
-        try { (await Voice.importFile(f)) ? added++ : had++; } catch (e) { console.warn(e); if (e?.name === 'QuotaExceededError') { full = true; break; } bad ||= e.message; }
+        try { last = await Voice.importFile(f); n[last.how]++; } catch (e) { console.warn(e); if (e?.name === 'QuotaExceededError') { full = true; break; } bad ||= e.message; }
         if (i % 5 === 4) drawVms();
       }
-      drawVms();
-      toast([`${added} added.`, had && `${had} were already here.`, full && 'This device ran out of space for the app, so the rest were not added.', bad].filter(Boolean).join(' '));
+      // The list is in recording order, so an old recording can land far down: open it and bring it into view.
+      if (last) { if (aid !== last.rec.id) audio.pause(); ui.open = last.rec.id; }
+      drawVms(); if (last) $(`.vm[data-id="${last.rec.id}"]`)?.scrollIntoView({ block: 'center' });
+      const one = fs.length === 1 && last && `“${last.rec.name}” (${when(last.rec.cr)})`;
+      toast(one ? { new: `${one} was added.`, back: `${one} was deleted here before, so it was put back.`, had: `${one} is already here. It is open in the list now.` }[last.how] :
+        [`${n.new} added.`, n.back && `${n.back} deleted earlier and now put back.`, n.had && `${n.had} already here.`, full && 'This device ran out of space for the app, so the rest were not added.', bad].filter(Boolean).join(' '));
     }),
     conn: () => { const c = $('#cid'); if (c) { if (!/^[0-9a-f-]{36}$/i.test(c.value.trim())) return toast('That does not look like an app ID. It has 36 letters, digits and dashes.'); Sync.setClient(c.value); } Sync.connect(); },
     disc: () => { Sync.disconnect(); render(); }, sync: () => Sync.now(),

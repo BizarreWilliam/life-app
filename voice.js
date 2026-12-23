@@ -102,15 +102,20 @@ const Voice = (() => {
   }
   const lengthOf = file => new Promise(ok => { const a = new Audio(), u = URL.createObjectURL(file), end = v => { clearTimeout(t); a.removeAttribute('src'); URL.revokeObjectURL(u); ok(v); }, t = setTimeout(() => end(0), 6000); a.preload = 'metadata'; a.onloadedmetadata = () => end(isFinite(a.duration) ? a.duration : 0); a.onerror = () => end(-1); a.src = u; });
 
-  // Returns the new memo, or null when this same file was brought in before.
+  // Returns { rec, how }: 'new', 'had' (this same file is already in the list) or 'back' (it had been deleted here, so it is restored).
   let ictx = null;
   async function importFile(file) {
     if (file.size > 240e6) throw new Error(`${file.name} is over 240 MB, which is too big for the app.`);
     const base = file.name.replace(/\.[^.]+$/, ''), e = (file.name.match(/\.(\w+)$/) || [, ''])[1].toLowerCase();
     const type = /^audio\//.test(file.type) ? file.type : /m4a|mp4|aac|qta|mov/.test(e) ? 'audio/mp4' : e === 'mp3' ? 'audio/mpeg' : e === 'wav' ? 'audio/wav' : file.type;
     const info = await mp4Info(file); let dur = info.dur || 0, peaks = [];
-    const same = d => Store.all('voice').find(v => v.src && v.src.size === file.size && Math.abs(v.dur - d) < .5);
-    if (dur && same(dur)) return null;
+    const known = async d => {
+      const l = Store.all('voice').filter(v => v.src && v.src.size === file.size && Math.abs(v.dur - d) < .5), v = l.find(v => !v.trash) || l[0];
+      if (!v) return null;
+      if (!await Store.getBlob(v.blob)) await Sync.addMedia(v.blob, new Blob([file], { type })); // the entry is here but its sound is not
+      return v.trash ? { rec: Store.put({ id: v.id, trash: 0 }), how: 'back' } : { rec: v, how: 'had' };
+    };
+    const seen = dur && await known(dur); if (seen) return seen;
     // Drawing the wave needs the whole sound unpacked in memory, about 40 times its size, so long recordings skip it.
     if (file.size < 6e6) try {
       ictx ||= new (self.AudioContext || self.webkitAudioContext)();
@@ -119,10 +124,10 @@ const Voice = (() => {
       for (let i = 0; i < 140; i++) { let m = 0; for (let j = i * w; j < (i + 1) * w; j += 40) m = Math.max(m, Math.abs(d[j] || 0)); peaks.push(+Math.min(1, m * 1.3).toFixed(2)); }
     } catch {}
     if (!peaks.length) { const l = await lengthOf(new Blob([file], { type })); if (l < 0) throw new Error(`${file.name} is not a sound file this browser can read.`); dur ||= l; }
-    if (same(dur)) return null;
+    const again = await known(dur); if (again) return again;
     const id = 'v-' + Store.uid(), name = `${id}.${ext(type || e)}`;
     await Sync.addMedia(name, new Blob([file], { type }));
-    return Store.put({ id, t: 'voice', name: base, blob: name, dur, cr: Math.min(info.made || Infinity, file.lastModified || Date.now()), peaks, src: { size: file.size } });
+    return { rec: Store.put({ id, t: 'voice', name: base, blob: name, dur, cr: Math.min(info.made || Infinity, file.lastModified || Date.now()), peaks, src: { size: file.size } }), how: 'new' };
   }
   return { start, pause, resume, stop, assemble, importFile, active: () => !!mr, paused: () => mr?.state === 'paused' };
 })();
