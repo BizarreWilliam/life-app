@@ -110,7 +110,8 @@ const Voice = (() => {
     const type = /^audio\//.test(file.type) ? file.type : /m4a|mp4|aac|qta|mov/.test(e) ? 'audio/mp4' : e === 'mp3' ? 'audio/mpeg' : e === 'wav' ? 'audio/wav' : file.type;
     const info = await mp4Info(file); let dur = info.dur || 0, peaks = [];
     const known = async d => {
-      const l = Store.all('voice').filter(v => v.src && v.src.size === file.size && Math.abs(v.dur - d) < .5), v = l.find(v => !v.trash) || l[0];
+      // The file's own name counts too: a "copy" made in Voice Memos has the same size and length but is a separate entry there.
+      const l = Store.all('voice').filter(v => v.src && v.src.size === file.size && Math.abs(v.dur - d) < .5 && (v.src.name ?? v.name) === base), v = l.find(v => !v.trash) || l[0];
       if (!v) return null;
       if (!await Store.getBlob(v.blob)) await Sync.addMedia(v.blob, new Blob([file], { type })); // the entry is here but its sound is not
       return v.trash ? { rec: Store.put({ id: v.id, trash: 0 }), how: 'back' } : { rec: v, how: 'had' };
@@ -127,7 +128,7 @@ const Voice = (() => {
     const again = await known(dur); if (again) return again;
     const id = 'v-' + Store.uid(), name = `${id}.${ext(type || e)}`;
     await Sync.addMedia(name, new Blob([file], { type }));
-    return { rec: Store.put({ id, t: 'voice', name: base, blob: name, dur, cr: Math.min(info.made || Infinity, file.lastModified || Date.now()), peaks, src: { size: file.size } }), how: 'new' };
+    return { rec: Store.put({ id, t: 'voice', name: base, blob: name, dur, cr: Math.min(info.made || Infinity, file.lastModified || Date.now()), peaks, src: { size: file.size, name: base } }), how: 'new' };
   }
   return { start, pause, resume, stop, assemble, importFile, active: () => !!mr, paused: () => mr?.state === 'paused' };
 })();
